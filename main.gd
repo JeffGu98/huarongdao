@@ -486,9 +486,8 @@ func _rebuild_board_nodes(n: int) -> void:
 		dot.visible = false
 		button.add_child(dot)
 
-		button.pressed.connect(_on_tile_pressed.bind(value))
-		button.button_down.connect(_set_word_visible.bind(value, true))
-		button.button_up.connect(_set_word_visible.bind(value, false))
+		button.button_down.connect(_on_tile_down.bind(value))
+		button.button_up.connect(_on_tile_up.bind(value))
 		button.gui_input.connect(_on_tile_gui_input.bind(value))
 
 		board_root.add_child(button)
@@ -1230,9 +1229,32 @@ func _on_tile_gui_input(event: InputEvent, value: int) -> void:
 			_on_tile(value)
 
 
-func _on_tile_pressed(value: int) -> void:
+func _on_tile_down(value: int) -> void:
+	if playback and assisted:
+		return
+	var n := grid_size if mode == "play" else Puzzle.N
+	var index := int(board.find(value))
+	var blank := int(board.find(0))
+	var row := int(index / n)
+	var col := index % n
+	var blank_row := int(blank / n)
+	var blank_col := blank % n
+	if row == blank_row or col == blank_col:
+		# Movable tile: fire immediately on touch-down for zero release latency!
+		_drag_triggered = true
+		_on_tile(value)
+	else:
+		# Non-movable tile: allow holding to peek English word
+		_drag_triggered = false
+		_set_word_visible(value, true)
+
+
+func _on_tile_up(value: int) -> void:
+	_set_word_visible(value, false)
 	if _drag_triggered:
 		_drag_triggered = false
+		return
+	if playback and assisted:
 		return
 	_on_tile(value)
 
@@ -1288,6 +1310,9 @@ func _slide_line_parallel(value: int) -> void:
 	if moving_cells.is_empty():
 		return
 
+	# Trigger tactile click + haptics immediately on frame 0 before any array work
+	sfx.play_slide(moving_cells.size())
+
 	var prev_rows_complete := _completed_rows_mask(board, n)
 	play_token += 1
 	var token := play_token
@@ -1310,7 +1335,7 @@ func _slide_line_parallel(value: int) -> void:
 
 	var tween := create_tween()
 	tween.set_parallel(true)
-	var dur := 0.095 if moving_cells.size() == 1 else 0.115
+	var dur := 0.082 if moving_cells.size() == 1 else 0.10
 	for i in range(moving_cells.size()):
 		var from_idx: int = moving_cells[i]
 		var to_idx: int = blank if i == 0 else moving_cells[i - 1]
@@ -1318,17 +1343,13 @@ func _slide_line_parallel(value: int) -> void:
 		var button: Button = tiles[tile_val]
 		tween.tween_property(button, "position", _cell_origin(to_idx, n), dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-	sfx.play_slide(moving_cells.size())
 	await tween.finished
 	if token != play_token:
 		return
 
-	var landed_home := false
 	for _k in range(moving_cells.size()):
 		var moved_tile := Puzzle.move_blank(board, dr, dc)
 		move_count += 1
-		if int(board.find(moved_tile)) == moved_tile - 1:
-			landed_home = true
 		history.append("%d. 空格向%s，%d 向%s" % [move_count, _dir_name(dr, dc), moved_tile, _dir_name(-dr, -dc)])
 		if history.size() > 18:
 			history.pop_front()
@@ -1351,8 +1372,6 @@ func _slide_line_parallel(value: int) -> void:
 		if newly_cleared_row >= 0:
 			sfx.play_row_clear()
 			_pulse_row(newly_cleared_row, n)
-		elif landed_home:
-			sfx.play_lock()
 		_drain_queued_input()
 
 
