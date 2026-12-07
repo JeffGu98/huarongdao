@@ -164,6 +164,57 @@ func _check_scene() -> void:
 		push_error("自动还原没有回到终态：%s" % str(game.verdict_label.text))
 		quit(1)
 		return
+
+	# v2.0.0: 测试多阶棋盘切换 (3x3 / 4x4)、并行整排滑动、每日一局、计时与通关 PB 弹窗
+	game._leave_verify()
+	game._on_select_size(3)
+	await process_frame
+	if game.grid_size != 3 or game.board.size() != 9 or game.tiles.size() != 8:
+		push_error("切换到 3x3 失败：%d / %d" % [game.grid_size, game.board.size()])
+		quit(1)
+		return
+	# 构造一个 2 格并行滑动即可还原的 3x3 局：[1,2,3, 4,5,6, 0,7,8] -> 点 8 一次推 2 块归位
+	game.board = [1, 2, 3, 4, 5, 6, 0, 7, 8]
+	game.move_count = 0
+	game.elapsed_sec = 0.0
+	game.timer_running = false
+	game.used_auto_solve = false
+	game._place_tiles()
+	game._on_tile(8)
+	await create_timer(0.22).timeout
+	if not Puzzle.is_solved(game.board) or game.move_count != 2:
+		push_error("3x3 整排并行滑动未正确还原：solved=%s moves=%d" % [str(Puzzle.is_solved(game.board)), game.move_count])
+		quit(1)
+		return
+	if game.find_child("VictoryOverlay", true, false) == null:
+		push_error("玩家手动还原后未弹出通关战绩卡片")
+		quit(1)
+		return
+	var rec3: Dictionary = game.save_data.get_record(3, game._current_record_key())
+	if int(rec3["best_moves"]) != 2 or int(rec3["wins"]) < 1:
+		push_error("3x3 最佳记录未写入：%s" % str(rec3))
+		quit(1)
+		return
+
+	game._on_select_size(4)
+	await process_frame
+	if game.grid_size != 4 or game.board.size() != 16 or game.tiles.size() != 15:
+		push_error("切换到 4x4 失败")
+		quit(1)
+		return
+	game._start_daily()
+	await process_frame
+	if not game.is_daily or not Puzzle.solvable(game.board) or Puzzle.is_solved(game.board):
+		push_error("4x4 每日一局开局异常")
+		quit(1)
+		return
+	game._on_toggle_sound()
+	if game.sfx.sound_enabled != false:
+		push_error("音效开关切换失败")
+		quit(1)
+		return
+	game._on_toggle_sound()
+
 	print("UI_OK ", text.replace("\n", " "))
 	quit(0)
 
@@ -271,6 +322,40 @@ func _run_logic() -> bool:
 	if not Puzzle.is_solved(board):
 		push_error("回放后没有回到终态")
 		return false
+
+	# v2.0.0 多阶 (3x3, 4x4) 与每日一局逻辑校验
+	for n in [3, 4]:
+		var s_rng := RandomNumberGenerator.new()
+		s_rng.seed = 100 + n
+		var b_n := Puzzle.shuffled_board(40, s_rng, n)
+		if not Puzzle.solvable(b_n) or Puzzle.is_solved(b_n):
+			push_error("%dx%d 打乱异常" % [n, n])
+			return false
+		var demo_n := Puzzle.solve_demo(b_n)
+		if not demo_n["ok"]:
+			push_error("%dx%d 自动还原失败：%s" % [n, n, str(demo_n["reason"])])
+			return false
+		var replay_n := b_n.duplicate()
+		for mv in demo_n["moves"]:
+			Puzzle.move_blank(replay_n, int(mv["dr"]), int(mv["dc"]))
+		if not Puzzle.is_solved(replay_n):
+			push_error("%dx%d 自动还原回放未到终态" % [n, n])
+			return false
+		# 验证不可解构造（对调最后两块）
+		var bad_n := Puzzle.solved_board(n)
+		var t_swap = bad_n[n * n - 3]
+		bad_n[n * n - 3] = bad_n[n * n - 2]
+		bad_n[n * n - 2] = t_swap
+		if Puzzle.solvable(bad_n):
+			push_error("%dx%d 奇偶不可解局面误判为可解" % [n, n])
+			return false
+		# 每日一局确定性校验
+		var d1 := Puzzle.daily_board(n, "2026-12-07")
+		var d2 := Puzzle.daily_board(n, "2026-12-07")
+		if d1 != d2 or not Puzzle.solvable(d1) or Puzzle.is_solved(d1):
+			push_error("%dx%d 每日一局不一致或不可解" % [n, n])
+			return false
+
 	print("LOGIC_OK steps=%d ms=%.1f" % [solved["moves"].size(), elapsed_ms])
 	return true
 
