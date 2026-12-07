@@ -78,6 +78,7 @@ var _cached_radius := -1
 var _drag_tile := 0
 var _drag_start := Vector2.ZERO
 var _drag_triggered := false
+var _down_consumed_tile := 0
 var _queued_tile := 0
 var _queued_dir := Vector2i.ZERO
 
@@ -1182,6 +1183,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_tile_gui_input(event: InputEvent, value: int) -> void:
 	if playback and assisted:
 		return
+	if _down_consumed_tile == value:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -1225,6 +1228,7 @@ func _on_tile_gui_input(event: InputEvent, value: int) -> void:
 			matches_dir = (br > tr and swipe_dr > 0) or (br < tr and swipe_dr < 0)
 		if matches_dir:
 			_drag_triggered = true
+			_down_consumed_tile = value
 			_set_word_visible(value, false)
 			_on_tile(value)
 
@@ -1241,22 +1245,33 @@ func _on_tile_down(value: int) -> void:
 	var blank_col := blank % n
 	if row == blank_row or col == blank_col:
 		# Movable tile: fire immediately on touch-down for zero release latency!
+		_down_consumed_tile = value
 		_drag_triggered = true
 		_on_tile(value)
 	else:
 		# Non-movable tile: allow holding to peek English word
+		_down_consumed_tile = 0
 		_drag_triggered = false
 		_set_word_visible(value, true)
 
 
 func _on_tile_up(value: int) -> void:
 	_set_word_visible(value, false)
+	if _down_consumed_tile == value:
+		_down_consumed_tile = 0
+		_drag_triggered = false
+		return
 	if _drag_triggered:
 		_drag_triggered = false
 		return
-	if playback and assisted:
+	if playback and assisted or busy:
 		return
-	_on_tile(value)
+	# Only show reject feedback for non-movable tile taps; never trigger a second move on release!
+	var n := grid_size if mode == "play" else Puzzle.N
+	var index := int(board.find(value))
+	var blank := int(board.find(0))
+	if int(index / n) != int(blank / n) and index % n != blank % n:
+		_reject(value)
 
 
 func _on_tile(value: int) -> void:

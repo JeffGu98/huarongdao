@@ -215,6 +215,25 @@ func _check_scene() -> void:
 		return
 	game._on_toggle_sound()
 
+	# v2.0.2 回归测试：模拟安卓单次点击（button_down -> ScreenTouch -> 动画结束 -> button_up）不会往返滑两次
+	game._on_select_size(3)
+	await process_frame
+	game.board = [1, 2, 3, 4, 5, 6, 7, 0, 8]
+	game.move_count = 0
+	game._place_tiles()
+	game._on_tile_down(7)
+	var touch_ev := InputEventScreenTouch.new()
+	touch_ev.pressed = true
+	touch_ev.position = Vector2(20, 20)
+	game._on_tile_gui_input(touch_ev, 7)
+	await create_timer(0.14).timeout
+	game._on_tile_up(7)
+	await create_timer(0.14).timeout
+	if game.move_count != 1 or int(game.board.find(7)) != 7:
+		push_error("安卓单次点击触发了往返二次滑动：moves=%d pos7=%d" % [game.move_count, int(game.board.find(7))])
+		quit(1)
+		return
+
 	print("UI_OK ", text.replace("\n", " "))
 	quit(0)
 
